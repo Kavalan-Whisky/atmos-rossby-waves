@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大氣 Rossby 波與阻塞 · Rossby Waves &amp; Blocking</title>
+<style>
+:root{--bg:#0b1220;--card:#141e33;--card2:#1a2742;--ink:#e8eefc;--mut:#9db0d4;--acc:#ffb347;--acc2:#4fc3f7;--line:#2a3a5f;--bad:#ff7a7a;--good:#7be0a3}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(180deg,#0b1220,#0e1830);color:var(--ink)}
+header{padding:20px 16px 8px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(22px,4vw,34px)}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);line-height:1.65;max-width:860px}.wrap{max-width:1180px;margin:auto;padding:12px 16px 28px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:900px){.wrap{grid-template-columns:minmax(0,1.9fr) minmax(280px,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#081020;touch-action:manipulation}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:14px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#231600;border-color:var(--acc);font-weight:700}button.on{outline:2px solid var(--acc2)}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}label b{color:var(--ink);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stat{background:var(--card2);border-radius:10px;padding:10px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:19px;font-weight:700;margin-top:2px}
+.eq{font-family:Georgia,serif;background:#0d1730;border:1px dashed var(--line);border-radius:10px;padding:10px 12px;line-height:1.7;font-size:14px;overflow-x:auto}
+.note{color:var(--mut);font-size:13px;line-height:1.7}.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-top:8px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+footer{max-width:1180px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:12.5px;line-height:1.7}
+h2{font-size:17px;margin:4px 0 10px}
+</style>
+</head>
+<body>
+<header>
+<h1>大氣 Rossby 波與阻塞<span class="en">ROSSBY WAVES &amp; BLOCKING — BAROTROPIC VORTICITY LAB</span></h1>
+<p class="sub">在 β 平面通道上直接求解<b>正壓渦度方程</b>：點按地圖放入渦度異常，觀察波列如何向西傳播、能量如何向東傳遞，以及偶極子如何形成近乎靜止的阻塞高壓。所有計算皆在本機即時進行（教學模型）。</p>
+</header>
+<div class="wrap">
+<section class="card">
+<canvas id="cv" width="960" height="480" aria-label="相對渦度場"></canvas>
+<div class="legend"><span><span class="sw" style="background:#e4572e"></span>正渦度（氣旋式）</span><span><span class="sw" style="background:#2e7fe4"></span>負渦度（反氣旋式）</span><span>箭頭：風場（示意抽樣）</span><span>點按：放入異常 · Shift+點按：反號</span></div>
+<div class="row">
+<button id="btnRun" class="primary">⏸ 暫停</button>
+<button id="btnStep">單步</button>
+<button id="btnSign">放入：氣旋式 ＋</button>
+<button id="btnClear">清除異常</button>
+</div>
+<div class="row" id="presets">
+<button data-preset="dipole">阻塞偶極子</button>
+<button data-preset="wavetrain">波列</button>
+<button data-preset="cyclone">單一氣旋</button>
+<button data-preset="anticyclone">單一反氣旋</button>
+<button data-preset="random">隨機擾動</button>
+</div>
+<p class="note">通道東西向週期邊界、南北牆 ψ=0。半拉格朗日平流絕對渦度 q=ζ+βy，流函數由譜（x 向 FFT）＋三對角（y 向）求解 Poisson 方程 ∇²ψ=ζ 反演，屬真實數值求解而非動畫示意；無因次單位，數值為教學模型。</p>
+</section>
+<aside>
+<section class="card">
+<h2>控制</h2>
+<label>β（行星渦度梯度）<b id="vBeta"></b></label><input id="inBeta" type="range" min="0" max="2.5" step="0.05" value="1">
+<label>背景西風 U<b id="vU"></b></label><input id="inU" type="range" min="-0.5" max="1.5" step="0.05" value="0.35">
+<label>異常振幅<b id="vAmp"></b></label><input id="inAmp" type="range" min="0.5" max="4" step="0.1" value="2.2">
+<label>異常半徑 σ<b id="vSig"></b></label><input id="inSig" type="range" min="0.25" max="1.2" step="0.05" value="0.55">
+<label>線性阻尼 r<b id="vDamp"></b></label><input id="inDamp" type="range" min="0" max="0.2" step="0.005" value="0.01">
+<label>速度（每幀步數）<b id="vSpeed"></b></label><input id="inSpeed" type="range" min="1" max="12" step="1" value="3">
+</section>
+<section class="card" style="margin-top:14px">
+<h2>診斷量</h2>
+<div class="stats">
+<div class="stat"><div class="k">模式時間 t</div><div class="v" id="sT">0.0</div></div>
+<div class="stat"><div class="k">最大 |ζ|</div><div class="v" id="sMax">0</div></div>
+<div class="stat"><div class="k">擾動動能 ½⟨|∇ψ|²⟩</div><div class="v" id="sE">0</div></div>
+<div class="stat"><div class="k">渦度擬能 ½⟨ζ²⟩</div><div class="v" id="sZ">0</div></div>
+<div class="stat"><div class="k">平均絕對渦度 ⟨q⟩</div><div class="v" id="sQ">0</div></div>
+<div class="stat"><div class="k">靜止波數 K<sub>s</sub>=√(β/U)</div><div class="v" id="sKs">—</div></div>
+</div>
+<p class="note" id="phaseNote"></p>
+</section>
+<section class="card" style="margin-top:14px">
+<h2>方程與色散關係</h2>
+<div class="eq">∂ζ/∂t + <b>u</b>·∇(ζ + βy) = −rζ + ν∇²ζ<br>u = U − ∂ψ/∂y，&nbsp; v = ∂ψ/∂x，&nbsp; ∇²ψ = ζ<br>c = U − β/(k²+l²)（相速）<br>c<sub>gx</sub> = U + β(k²−l²)/(k²+l²)²（群速）</div>
+<p class="note">相速永遠比背景風更偏西（β 效應），但能量（群速）可向東傳遞——這正是下游發展與阻塞維持的關鍵。U&gt;0 時 K<sub>s</sub> 給出靜止 Rossby 波的總波數；波長與之相符的擾動近乎不動，容易鎖定成阻塞。</p>
+</section>
+</aside>
+</div>
+<footer>免責聲明：本網站為非營利教育用途之教學模型，所有場量為無因次理想化模擬（示意），不代表真實大氣狀態，亦不構成天氣預報。Disclaimers: educational, non-commercial; schematic teaching model only.</footer>
+<script>
+(function(){
+'use strict';
+var NX=64,NY=32,LX=12,LY=6,DX=LX/NX,DY=LY/NY,DT=0.03;
+function idx(i,j){return j*NX+((i%NX)+NX)%NX;}
+/* ---------- FFT (radix-2, in place) ---------- */
+function fft(re,im,inverse){
+  var n=re.length,i,j,k,len,ang,wr,wi,tr,ti,ur,ui,vr,vi;
+  for(i=1,j=0;i<n;i++){var bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
+    if(i<j){tr=re[i];re[i]=re[j];re[j]=tr;ti=im[i];im[i]=im[j];im[j]=ti;}}
+  for(len=2;len<=n;len<<=1){ang=(inverse?2:-2)*Math.PI/len;wr=Math.cos(ang);wi=Math.sin(ang);
+    for(i=0;i<n;i+=len){ur=1;ui=0;
+      for(k=0;k<len/2;k++){var a=i+k,b=i+k+len/2;
+        vr=re[b]*ur-im[b]*ui;vi=re[b]*ui+im[b]*ur;
+        re[b]=re[a]-vr;im[b]=im[a]-vi;re[a]+=vr;im[a]+=vi;
+        tr=ur*wr-ui*wi;ui=ur*wi+ui*wr;ur=tr;}}}
+  if(inverse)for(i=0;i<n;i++){re[i]/=n;im[i]/=n;}
+}
+/* ---------- state ---------- */
+function createState(){
+  return {zeta:new Float64Array(NX*NY),psi:new Float64Array(NX*NY),
+    u:new Float64Array(NX*NY),v:new Float64Array(NX*NY),
+    beta:1,U:0.35,damp:0.01,diff:0.0008,dt:DT,time:0,steps:0};
+}
+var S=createState();
+/* Poisson inversion: FFT in x, tridiagonal in y, psi=0 at walls (antisymmetric ghost) */
+function invert(zeta,psi){
+  var re=new Float64Array(NX),im=new Float64Array(NX);
+  var Zre=new Float64Array(NX*NY),Zim=new Float64Array(NX*NY),j,i,m;
+  for(j=0;j<NY;j++){for(i=0;i<NX;i++){re[i]=zeta[j*NX+i];im[i]=0;}
+    fft(re,im,false);for(i=0;i<NX;i++){Zre[j*NX+i]=re[i];Zim[j*NX+i]=im[i];}}
+  var a=1/(DY*DY),cp=new Float64Array(NY),dpr=new Float64Array(NY),dpi=new Float64Array(NY);
+  for(m=0;m<NX;m++){
+    var mm=m<=NX/2?m:m-NX,kx=2*Math.PI*mm/LX;
+    var bEdge=-(3*a+kx*kx),bMid=-(2*a+kx*kx);
+    // Thomas algorithm, complex RHS, real coefficients
+    var b0=bEdge;cp[0]=a/b0;dpr[0]=Zre[m]/b0;dpi[0]=Zim[m]/b0;
+    for(j=1;j<NY;j++){var bj=(j===NY-1)?bEdge:bMid,den=bj-a*cp[j-1];
+      cp[j]=(j<NY-1)?a/den:0;
+      dpr[j]=(Zre[j*NX+m]-a*dpr[j-1])/den;dpi[j]=(Zim[j*NX+m]-a*dpi[j-1])/den;}
+    Zre[(NY-1)*NX+m]=dpr[NY-1];Zim[(NY-1)*NX+m]=dpi[NY-1];
+    for(j=NY-2;j>=0;j--){Zre[j*NX+m]=dpr[j]-cp[j]*Zre[(j+1)*NX+m];
+      Zim[j*NX+m]=dpi[j]-cp[j]*Zim[(j+1)*NX+m];}
+  }
+  for(j=0;j<NY;j++){for(i=0;i<NX;i++){re[i]=Zre[j*NX+i];im[i]=Zim[j*NX+i];}
+    fft(re,im,true);for(i=0;i<NX;i++)psi[j*NX+i]=re[i];}
+  return psi;
+}
+function velocities(st){
+  invert(st.zeta,st.psi);
+  for(var j=0;j<NY;j++)for(var i=0;i<NX;i++){
+    var pC=st.psi[j*NX+i];
+    var pN=(j<NY-1)?st.psi[(j+1)*NX+i]:-pC;
+    var pS=(j>0)?st.psi[(j-1)*NX+i]:-pC;
+    st.u[j*NX+i]=st.U-(pN-pS)/(2*DY);
+    st.v[j*NX+i]=(st.psi[idx(i+1,j)]-st.psi[idx(i-1,j)])/(2*DX);
+  }
+}
+function interp(f,x,y){
+  var fx=x/DX-0.5,fy=y/DY-0.5;
+  fy=Math.max(0,Math.min(NY-1,fy));
+  var i0=Math.floor(fx),j0=Math.floor(fy);
+  var tx=fx-i0,ty=fy-j0;if(j0>=NY-1){j0=NY-2;ty=1;}
+  var a=f[idx(i0,j0)],b=f[idx(i0+1,j0)],c=f[idx(i0,j0+1)],d=f[idx(i0+1,j0+1)];
+  return a*(1-tx)*(1-ty)+b*tx*(1-ty)+c*(1-tx)*ty+d*tx*ty;
+}
+function step(st){
+  st=st||S;velocities(st);
+  var q=new Float64Array(NX*NY),i,j;
+  for(j=0;j<NY;j++){var y=(j+0.5)*DY;for(i=0;i<NX;i++)q[j*NX+i]=st.zeta[j*NX+i]+st.beta*y;}
+  var out=new Float64Array(NX*NY),dt=st.dt;
+  for(j=0;j<NY;j++)for(i=0;i<NX;i++){
+    var x=(i+0.5)*DX,y=(j+0.5)*DY;
+    var xm=x-0.5*dt*st.u[j*NX+i],ym=y-0.5*dt*st.v[j*NX+i];
+    var um=interp(st.u,xm,ym),vm=interp(st.v,xm,ym);
+    var xd=x-dt*um,yd=y-dt*vm;
+    out[j*NX+i]=interp(q,xd,yd)-st.beta*y;
+  }
+  var dampF=Math.exp(-st.damp*dt);
+  for(i=0;i<NX*NY;i++)out[i]*=dampF;
+  if(st.diff>0){var src=Float64Array.from(out);
+    for(j=0;j<NY;j++)for(i=0;i<NX;i++){
+      var lap=(src[idx(i+1,j)]+src[idx(i-1,j)]-2*src[j*NX+i])/(DX*DX)
+        +(((j<NY-1)?src[(j+1)*NX+i]:-src[j*NX+i])+((j>0)?src[(j-1)*NX+i]:-src[j*NX+i])-2*src[j*NX+i])/(DY*DY);
+      out[j*NX+i]=src[j*NX+i]+st.diff*dt*lap;}}
+  st.zeta.set(out);st.time+=dt;st.steps++;
+  return st;
+}
+function addAnomaly(st,cx,cy,amp,sigma){
+  st=st||S;sigma=sigma||0.55;
+  for(var j=0;j<NY;j++)for(var i=0;i<NX;i++){
+    var x=(i+0.5)*DX,y=(j+0.5)*DY,dxw=x-cx;
+    dxw-=LX*Math.round(dxw/LX);
+    var r2=dxw*dxw+(y-cy)*(y-cy);
+    st.zeta[j*NX+i]+=amp*Math.exp(-r2/(2*sigma*sigma));}
+  return st;
+}
+function preset(name,st){
+  st=st||S;st.zeta.fill(0);st.time=0;st.steps=0;var i,j;
+  if(name==='dipole'){addAnomaly(st,LX*0.42,LY*0.68,-2.4,0.8);addAnomaly(st,LX*0.42,LY*0.30,2.4,0.8);
+    addAnomaly(st,LX*0.75,LY*0.5,1.2,0.6);}
+  else if(name==='wavetrain'){for(j=0;j<NY;j++)for(i=0;i<NX;i++){
+    var x=(i+0.5)*DX,y=(j+0.5)*DY;
+    st.zeta[j*NX+i]=1.8*Math.sin(2*Math.PI*3*x/LX)*Math.sin(Math.PI*y/LY)
+      *Math.exp(-Math.pow(x-LX*0.35,2)/6);}}
+  else if(name==='cyclone')addAnomaly(st,LX/2,LY/2,2.6,0.6);
+  else if(name==='anticyclone')addAnomaly(st,LX/2,LY/2,-2.6,0.6);
+  else if(name==='random'){var seed=12345;function rnd(){seed=(seed*1103515245+12345)%2147483648;return seed/2147483648;}
+    for(var n=0;n<14;n++)addAnomaly(st,rnd()*LX,0.6+rnd()*(LY-1.2),(rnd()-0.5)*4,0.35+rnd()*0.5);}
+  velocities(st);return st;
+}
+function diagnostics(st){
+  st=st||S;velocities(st);
+  var e=0,z=0,q=0,mx=0,i,j;
+  for(j=0;j<NY;j++)for(i=0;i<NX;i++){var n=j*NX+i,y=(j+0.5)*DY;
+    e+=0.5*((st.u[n]-st.U)*(st.u[n]-st.U)+st.v[n]*st.v[n]);
+    z+=0.5*st.zeta[n]*st.zeta[n];q+=st.zeta[n]+st.beta*y;
+    mx=Math.max(mx,Math.abs(st.zeta[n]));}
+  var N=NX*NY;
+  return {energy:e/N,enstrophy:z/N,meanQ:q/N,maxAbsZeta:mx,time:st.time,
+    stationaryK:(st.U>0.01&&st.beta>0)?Math.sqrt(st.beta/st.U):null};
+}
+function dispersion(k,l,U,beta){return U-beta/(k*k+l*l);}
+function groupVelocity(k,l,U,beta){var K2=k*k+l*l;return U+beta*(k*k-l*l)/(K2*K2);}
+/* ---------- UI ---------- */
+var cv=document.getElementById('cv'),ctx=null;
+try{ctx=cv.getContext('2d');}catch(e){ctx=null;}
+var running=true,sign=1,speed=3;
+function $(id){return document.getElementById(id);}
+function color(z){
+  var t=Math.max(-1,Math.min(1,z/2.2));
+  if(t>=0)return 'rgb('+Math.round(30+225*t)+','+Math.round(40+60*(1-t))+','+Math.round(70-40*t)+')';
+  t=-t;return 'rgb('+Math.round(30-10*t)+','+Math.round(50+70*t)+','+Math.round(80+175*t)+')';
+}
+function draw(){
+  if(!ctx)return;velocities(S);
+  var W=cv.width,H=cv.height,cw=W/NX,ch=H/NY,i,j;
+  for(j=0;j<NY;j++)for(i=0;i<NX;i++){ctx.fillStyle=color(S.zeta[j*NX+i]);
+    ctx.fillRect(i*cw,H-(j+1)*ch,cw+1,ch+1);}
+  ctx.strokeStyle='rgba(255,255,255,0.16)';ctx.lineWidth=1;
+  for(j=1;j<4;j++){ctx.beginPath();ctx.moveTo(0,H*j/4);ctx.lineTo(W,H*j/4);ctx.stroke();}
+  ctx.strokeStyle='rgba(255,255,255,0.85)';ctx.fillStyle='rgba(255,255,255,0.85)';ctx.lineWidth=1.4;
+  for(j=1;j<NY;j+=3)for(i=0;i<NX;i+=4){
+    var x=(i+0.5)*cw,y=H-(j+0.5)*ch,u=S.u[j*NX+i],v=S.v[j*NX+i];
+    var sc=16,ex=x+u*sc,ey=y-v*sc;
+    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.stroke();
+    var ang=Math.atan2(ey-y,ex-x);
+    ctx.beginPath();ctx.moveTo(ex,ey);
+    ctx.lineTo(ex-5*Math.cos(ang-0.45),ey-5*Math.sin(ang-0.45));
+    ctx.lineTo(ex-5*Math.cos(ang+0.45),ey-5*Math.sin(ang+0.45));
+    ctx.closePath();ctx.fill();}
+  ctx.fillStyle='rgba(255,255,255,0.75)';ctx.font='13px system-ui';
+  ctx.fillText('北 ↑  高緯',10,18);ctx.fillText('南 ↓  低緯',10,H-10);
+  ctx.fillText('t = '+S.time.toFixed(1),W-70,18);
+}
+function refreshStats(){
+  var d=diagnostics(S);
+  $('sT').textContent=d.time.toFixed(1);
+  $('sMax').textContent=d.maxAbsZeta.toFixed(2);
+  $('sE').textContent=d.energy.toFixed(3);
+  $('sZ').textContent=d.enstrophy.toFixed(3);
+  $('sQ').textContent=d.meanQ.toFixed(3);
+  $('sKs').textContent=d.stationaryK?d.stationaryK.toFixed(2):'—';
+  var k=2*Math.PI*3/LX,l=Math.PI/LY;
+  $('phaseNote').textContent='範例波（k=3 波、l=1 半波）：相速 c='+dispersion(k,l,S.U,S.beta).toFixed(2)
+    +'，群速 c_gx='+groupVelocity(k,l,S.U,S.beta).toFixed(2)
+    +'。相位'+(dispersion(k,l,S.U,S.beta)<0?'向西':'向東')+'傳、能量'+(groupVelocity(k,l,S.U,S.beta)>0?'向東':'向西')+'傳（示意波數）。';
+}
+function syncLabels(){
+  $('vBeta').textContent=S.beta.toFixed(2);$('vU').textContent=S.U.toFixed(2);
+  $('vAmp').textContent=(+$('inAmp').value).toFixed(1);
+  $('vSig').textContent=(+$('inSig').value).toFixed(2);
+  $('vDamp').textContent=S.damp.toFixed(3);$('vSpeed').textContent=speed;
+}
+function bind(id,fn){$(id).addEventListener('input',function(e){fn(parseFloat(e.target.value));syncLabels();draw();refreshStats();});}
+bind('inBeta',function(v){S.beta=v;});bind('inU',function(v){S.U=v;});
+bind('inAmp',function(){});bind('inSig',function(){});
+bind('inDamp',function(v){S.damp=v;});bind('inSpeed',function(v){speed=v;});
+$('btnRun').addEventListener('click',function(){running=!running;this.textContent=running?'⏸ 暫停':'▶ 運行';});
+$('btnStep').addEventListener('click',function(){step(S);draw();refreshStats();});
+$('btnSign').addEventListener('click',function(){sign=-sign;this.textContent='放入：'+(sign>0?'氣旋式 ＋':'反氣旋式 −');});
+$('btnClear').addEventListener('click',function(){S.zeta.fill(0);S.time=0;draw();refreshStats();});
+Array.prototype.forEach.call(document.querySelectorAll('#presets button'),function(b){
+  b.addEventListener('click',function(){preset(b.getAttribute('data-preset'));draw();refreshStats();});});
+cv.addEventListener('pointerdown',function(e){
+  var r=cv.getBoundingClientRect();
+  var x=(e.clientX-r.left)/r.width*LX,y=(1-(e.clientY-r.top)/r.height)*LY;
+  var s=e.shiftKey?-sign:sign;
+  addAnomaly(S,x,Math.max(0.2,Math.min(LY-0.2,y)),s*parseFloat($('inAmp').value),parseFloat($('inSig').value));
+  draw();refreshStats();});
+preset('dipole');syncLabels();draw();refreshStats();
+if(ctx&&typeof requestAnimationFrame==='function'){
+  var frame=0;
+  (function loop(){requestAnimationFrame(loop);if(!running)return;
+    for(var n=0;n<speed;n++)step(S);draw();
+    if(++frame%6===0)refreshStats();})();
+}
+window.__app={NX:NX,NY:NY,LX:LX,LY:LY,DT:DT,
+  get state(){return S;},createState:createState,step:step,invert:invert,
+  velocities:velocities,addAnomaly:addAnomaly,preset:preset,
+  diagnostics:diagnostics,dispersion:dispersion,groupVelocity:groupVelocity,
+  fft:fft,interp:interp};
+})();
+</script>
+</body>
+</html>
